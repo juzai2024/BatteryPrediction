@@ -22,15 +22,15 @@ class BatteryVisionTransformer(timm.models.vision_transformer.VisionTransformer)
         return embeddings[:, 0]
 
 
-def vit_battery_patch16(**kwargs):
-    """Build the ViT-L/16 encoder used by the released checkpoint."""
+def vit_battery_patch16(embed_dim=768, depth=12, num_heads=12, **kwargs):
+    """Build a ViT/16 encoder; the defaults are the ViT-B/16 used by the released checkpoint."""
 
     return BatteryVisionTransformer(
         num_classes=0,
         patch_size=16,
-        embed_dim=1024,
-        depth=24,
-        num_heads=16,
+        embed_dim=embed_dim,
+        depth=depth,
+        num_heads=num_heads,
         mlp_ratio=4,
         qkv_bias=True,
         norm_layer=partial(nn.LayerNorm, eps=1e-6),
@@ -43,7 +43,7 @@ class CapacityHead(nn.Module):
 
     def __init__(
         self,
-        input_dim=1024,
+        input_dim=768,
         output_dim=1,
         hidden_dim=512,
         proj_dim=128,

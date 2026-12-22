@@ -11,11 +11,12 @@ from pathlib import Path
 PROJECT_ROOT = Path(__file__).resolve().parent
 FILENAME = "battery_vit_encoder_fp16.pth"
 DEFAULT_OUTPUT = PROJECT_ROOT / "weights" / FILENAME
+RELEASE_TAG = "v0.2.0"
 DOWNLOAD_URL = (
     "https://github.com/juzai2024/BatteryPrediction/releases/download/"
-    f"v0.1.0/{FILENAME}"
+    f"{RELEASE_TAG}/{FILENAME}"
 )
-EXPECTED_SHA256 = "f41e883661a1850832af2488dee2630ff532dda54bab1f62ce2545aaee0e4034"
+EXPECTED_SHA256 = "74f54a5e685fe6e139084216115c4577e2a4b9080d3e71d3b4802e18a51273af"
 
 
 def sha256(path):

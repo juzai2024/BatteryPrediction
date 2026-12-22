@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Predict battery capacity from one or more six-channel MAT files."""
+"""Predict LCO or NMC battery capacity from one or more six-channel MAT files."""
 
 import argparse
 import json
@@ -33,19 +33,27 @@ def load_torch_artifact(path):
         return torch.load(path, map_location="cpu")
 
 
-def load_models(battery, encoder_path, head_path, device):
+def load_encoder(encoder_path, device):
     if not encoder_path.exists():
         raise FileNotFoundError(
             f"Encoder weight not found: {encoder_path}\n"
             "Run `python download_weights.py` first."
         )
-    if not head_path.exists():
-        raise FileNotFoundError(f"Capacity-head weight not found: {head_path}")
-
     encoder_artifact = load_torch_artifact(encoder_path)
     encoder = vit_battery_patch16(**encoder_artifact["model_kwargs"])
-    encoder.load_state_dict(encoder_artifact["state_dict"], strict=True)
-    encoder.eval().to(device)
+    # FP16 storage, FP32 inference.
+    state_dict = {key: value.float() for key, value in encoder_artifact["state_dict"].items()}
+    encoder.load_state_dict(state_dict, strict=True)
+    return encoder.eval().to(device)
+
+
+def load_models(battery, encoder_path, head_path, device):
+    if not head_path.exists():
+        raise FileNotFoundError(
+            f"Capacity-head weight not found: {head_path}\n"
+            f"Run `python train_head.py --battery {battery}` first."
+        )
+    encoder = load_encoder(encoder_path, device)
 
     head_artifact = load_torch_artifact(head_path)
     if head_artifact["battery_type"].upper() != battery:
@@ -55,6 +63,11 @@ def load_models(battery, encoder_path, head_path, device):
     head = CapacityHead(**head_artifact["model_kwargs"])
     head.load_state_dict(head_artifact["state_dict"], strict=True)
     head.eval().to(device)
+    if head.fc1.in_features != encoder.embed_dim:
+        raise ValueError(
+            f"Head expects {head.fc1.in_features}-dim features, "
+            f"but the encoder gives {encoder.embed_dim}."
+        )
     return encoder, head
 
 
@@ -113,7 +126,25 @@ def predict(paths, encoder, head, device, batch_size):
     return results
 
 
-def print_results(results):
+def summarize(results):
+    """MAE, RMSE and R2 over the samples that carry a reference capacity."""
+
+    labelled = [result for result in results if "true_capacity_ah" in result]
+    if len(labelled) < 2:
+        return None
+    true = np.array([result["true_capacity_ah"] for result in labelled])
+    pred = np.array([result["predicted_capacity_ah"] for result in labelled])
+    residual = pred - true
+    total = ((true - true.mean()) ** 2).sum()
+    return {
+        "num_samples": len(labelled),
+        "mae_ah": float(np.abs(residual).mean()),
+        "rmse_ah": float(np.sqrt((residual ** 2).mean())),
+        "r2": float(1 - (residual ** 2).sum() / total) if total > 0 else float("nan"),
+    }
+
+
+def print_results(results, metrics):
     has_labels = all("true_capacity_ah" in result for result in results)
     if has_labels:
         print(f"{'file':44} {'true (Ah)':>10} {'pred (Ah)':>10} {'abs err':>10}")
@@ -131,21 +162,29 @@ def print_results(results):
                 f"{Path(result['file']).name:44} "
                 f"{result['predicted_capacity_ah']:24.4f}"
             )
+    if metrics:
+        print(
+            f"\n{metrics['num_samples']} labelled samples: "
+            f"MAE {metrics['mae_ah']:.4f} Ah, RMSE {metrics['rmse_ah']:.4f} Ah, "
+            f"R2 {metrics['r2']:.4f}"
+        )
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--battery", required=True, choices=["LCO", "NMC"])
-    parser.add_argument("--input", type=Path)
+    parser.add_argument("--input", type=Path,
+                        help="A MAT file or a directory of MAT files (default: data/<battery>/test).")
     parser.add_argument("--encoder", type=Path, default=DEFAULT_ENCODER)
-    parser.add_argument("--head", type=Path)
+    parser.add_argument("--head", type=Path,
+                        help="Capacity head (default: weights/<battery>_capacity_head.pth).")
     parser.add_argument("--device", default="auto")
     parser.add_argument("--batch-size", type=int, default=5)
     parser.add_argument("--json", action="store_true", help="Print JSON output.")
     args = parser.parse_args()
 
     battery = args.battery.upper()
-    input_path = args.input or PROJECT_ROOT / "toy_data" / battery
+    input_path = args.input or PROJECT_ROOT / "data" / battery / "test"
     head_path = args.head or PROJECT_ROOT / "weights" / f"{battery.lower()}_capacity_head.pth"
     device = choose_device(args.device)
     paths = collect_inputs(input_path)
@@ -156,11 +195,12 @@ def main():
         device=device,
     )
     results = predict(paths, encoder, head, device, args.batch_size)
+    metrics = summarize(results)
     if args.json:
-        print(json.dumps(results, indent=2))
+        print(json.dumps({"results": results, "metrics": metrics}, indent=2))
     else:
         print(f"Device: {device}")
-        print_results(results)
+        print_results(results, metrics)
 
 
 if __name__ == "__main__":

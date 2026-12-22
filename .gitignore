@@ -4,3 +4,4 @@ __pycache__/
 .venv/
 weights/battery_vit_encoder_fp16.pth
 weights/*.part
+weights/*_capacity_head.pth
