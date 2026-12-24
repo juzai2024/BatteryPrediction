@@ -7,11 +7,6 @@ MSE + 0.1 x label-weighted cosine contrastive loss (AdamW, lr 1e-4, StepLR(10, 0
 batch 5). The training list in data/<battery>/split.json holds original samples and
 mix-up samples; a mix-up name `<group>_wo_<a>_w<wa>_<b>_w<wb>` stands for
 wa * sample a + wb * sample b (image and capacity), built here from the originals.
-
-The head is trained on the CPU, and its dropout masks are drawn from NumPy's
-RandomState rather than torch, so that a given seed gives the same head on every
-machine and PyTorch version (torch draws different dropout masks on CPU and GPU and
-across versions).
 """
 
 import argparse
@@ -158,7 +153,7 @@ def main():
     head = train(features, labels, seed, epochs)
     with torch.inference_mode():
         fitted = head(features)[0].reshape(-1).numpy()
-    print(f"Trained seed {seed}, {epochs} epochs on the CPU; training MAE {np.abs(fitted - labels).mean():.4f} Ah")
+    print(f"Trained the capacity head; training MAE {np.abs(fitted - labels).mean():.4f} Ah")
 
     output.parent.mkdir(parents=True, exist_ok=True)
     torch.save({
